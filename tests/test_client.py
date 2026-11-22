@@ -623,24 +623,33 @@ class TestAmendSugar:
 
     @pytest.mark.asyncio
     async def test_amend_metadata_follows_superseded_chain(self, api):
-        fact = {"uuid": "soil_v1", "type": "Note",
-                "data": {"description": "x"}, "metadata": {"scopes": ["core_s1"]}}
+        # P1 regression (system#14 review): the retry must RE-FETCH the
+        # newer version and re-merge over ITS base — merging over the stale
+        # historical fact would silently revert the newer version's changes.
+        v1 = {"uuid": "soil_v1", "type": "Note",
+              "data": {"description": "v1 body"}, "metadata": {"scopes": ["core_s1"]}}
+        v2 = {"uuid": "soil_v2", "type": "Note",
+              "data": {"description": "v2 body"}, "metadata": {"scopes": ["core_s2"],
+                                                               "concurrent": True}}
         amended = {"uuid": "soil_v3", "type": "Note"}
         superseded = ValidationError(
             "Cannot amend fact that is already superseded",
             details={"fact_uuid": "soil_v1", "superseded_by": "soil_v2"},
         )
-        with patch.object(api, "get", new_callable=AsyncMock, return_value=fact), \
+        with patch.object(api, "get", new_callable=AsyncMock,
+                          side_effect=[v1, v2]) as mock_get, \
              patch.object(api, "_request", new_callable=AsyncMock,
                           side_effect=[superseded, amended]) as mock_request:
             result = await api.amend_metadata("soil_v1", {"note": "n"})
 
         assert result == amended
+        assert [c[0][0] for c in mock_get.call_args_list] == ["soil_v1", "soil_v2"]
         first, second = mock_request.call_args_list
         assert first[0][0]["target"] == "soil_v1"
-        assert second[0][0]["target"] == "soil_v2"   # retargeted via details
-        assert second[0][0]["data"] == {"description": "x"}
-        assert second[0][0]["metadata"]["note"] == "n"
+        assert second[0][0]["target"] == "soil_v2"      # retargeted via details
+        assert second[0][0]["data"] == {"description": "v2 body"}  # LIVE data
+        assert second[0][0]["metadata"] == {"scopes": ["core_s2"], "concurrent": True,
+                                            "note": "n"}           # LIVE base + patch
 
     @pytest.mark.asyncio
     async def test_amend_metadata_propagates_other_validation_errors(self, api):

@@ -388,23 +388,29 @@ class SemanticAPI:
     async def _amend_resolving(
         self,
         target: str,
-        data: dict[str, Any],
-        metadata: dict[str, Any],
+        patch: dict[str, Any],
         canonical_at: str | None,
     ) -> dict[str, Any]:
-        """Amend with resolve-and-retry along the supersedes chain.
+        """Amend metadata with resolve-and-retry along the supersedes chain.
 
         The raw amend verb 400s on a historical (superseded) target —
         correct strictness at the core layer, but every caller would have to
         hand-roll the retry. This follows the chain instead: on the
-        superseded error, retarget to details.superseded_by and retry
-        (bounded), passing the ORIGINAL data through each time.
+        superseded error, retarget to details.superseded_by, RE-FETCH the
+        newer version and re-merge the patch over ITS metadata/data —
+        merging over the stale historical base would silently revert the
+        newer version's changes (system#14 review P1).
         """
         current = target
         for _attempt in range(self._MAX_AMEND_RETRIES):
+            fact = await self.get(current)
+            merged = {**(fact.get("metadata") or {}), **patch}
             try:
                 request = AmendRequest(
-                    target=current, data=data, canonical_at=canonical_at, metadata=metadata
+                    target=current,
+                    data=fact.get("data") or {},
+                    canonical_at=canonical_at,
+                    metadata=merged,
                 )
                 return await self._request(request.model_dump())
             except ValidationError as exc:
@@ -425,26 +431,22 @@ class SemanticAPI:
     ) -> dict[str, Any]:
         """Amend only a fact's metadata on its LIVE version (resolve-and-retry).
 
-        Fetches the fact, resolves a historical uuid forward through the
-        supersedes chain (the server's superseded 400 names each next hop),
-        merges `patch` over the original metadata, and passes the original
-        data through unchanged — the API requires data on amend, and
-        omitting it is the gotcha that 50/50-failed the 2026-11-22
-        family_reset pilot. canonical_at is preserved unless overridden.
+        Resolves a historical uuid forward through the supersedes chain (the
+        server's superseded 400 names each next hop), merges `patch` over
+        the LIVE version's metadata, and passes its data through unchanged —
+        the API requires data on amend, and omitting it is the gotcha that
+        50/50-failed the 2026-11-22 family_reset pilot. canonical_at is
+        preserved unless overridden.
 
         Args:
             target: Item UUID (any version in the fact's chain)
-            patch: metadata keys to overlay on the original's metadata
+            patch: metadata keys to overlay on the live version's metadata
             canonical_at: Optional explicit subjective time
 
         Returns:
             Created amendment Item dict
         """
-        fact = await self.get(target)
-        merged = {**(fact.get("metadata") or {}), **patch}
-        return await self._amend_resolving(
-            target, fact.get("data") or {}, merged, canonical_at
-        )
+        return await self._amend_resolving(target, patch, canonical_at)
 
     async def amend_scopes(
         self,
