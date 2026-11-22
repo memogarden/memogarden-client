@@ -582,3 +582,100 @@ class TestSemanticAPIEdgeCases:
                     based_on_hash="a1b2c3d4"
                 )
             assert "Hash mismatch" in str(exc_info.value)
+
+
+class TestAmendSugar:
+    """amend_metadata/amend_scopes: resolve-and-retry write sugar (system#14).
+
+    The server's superseded 400 carries details.superseded_by; the sugar
+    follows that chain (bounded) instead of making every caller hand-roll
+    the retry.
+    """
+
+    @pytest.fixture
+    def api(self):
+        auth = AuthManager(api_key="mg_sk_agent_abc123")
+        from mg_client.semantic import SemanticAPI
+        return SemanticAPI(base_url="http://localhost:5000", auth=auth)
+
+    @pytest.mark.asyncio
+    async def test_amend_metadata_merges_and_passes_data(self, api):
+        fact = {
+            "uuid": "soil_v1",
+            "type": "Note",
+            "data": {"description": "original"},
+            "metadata": {"account": "gmail", "scopes": ["core_s1"]},
+        }
+        amended = {"uuid": "soil_v2", "type": "Note"}
+        with patch.object(api, "get", new_callable=AsyncMock, return_value=fact), \
+             patch.object(api, "_request", new_callable=AsyncMock,
+                          return_value=amended) as mock_request:
+            result = await api.amend_metadata("soil_v1", {"note": "added"})
+
+        assert result == amended
+        sent = mock_request.call_args[0][0]
+        assert sent["op"] == "amend"
+        assert sent["target"] == "soil_v1"
+        assert sent["data"] == {"description": "original"}   # passthrough
+        assert sent["metadata"] == {"account": "gmail", "scopes": ["core_s1"],
+                                    "note": "added"}          # merged, patch wins
+        assert "canonical_at" not in sent or sent["canonical_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_amend_metadata_follows_superseded_chain(self, api):
+        fact = {"uuid": "soil_v1", "type": "Note",
+                "data": {"description": "x"}, "metadata": {"scopes": ["core_s1"]}}
+        amended = {"uuid": "soil_v3", "type": "Note"}
+        superseded = ValidationError(
+            "Cannot amend fact that is already superseded",
+            details={"fact_uuid": "soil_v1", "superseded_by": "soil_v2"},
+        )
+        with patch.object(api, "get", new_callable=AsyncMock, return_value=fact), \
+             patch.object(api, "_request", new_callable=AsyncMock,
+                          side_effect=[superseded, amended]) as mock_request:
+            result = await api.amend_metadata("soil_v1", {"note": "n"})
+
+        assert result == amended
+        first, second = mock_request.call_args_list
+        assert first[0][0]["target"] == "soil_v1"
+        assert second[0][0]["target"] == "soil_v2"   # retargeted via details
+        assert second[0][0]["data"] == {"description": "x"}
+        assert second[0][0]["metadata"]["note"] == "n"
+
+    @pytest.mark.asyncio
+    async def test_amend_metadata_propagates_other_validation_errors(self, api):
+        fact = {"uuid": "soil_v1", "type": "Note", "data": {}, "metadata": {}}
+        plain = ValidationError("some other validation failure")
+        with patch.object(api, "get", new_callable=AsyncMock, return_value=fact), \
+             patch.object(api, "_request", new_callable=AsyncMock,
+                          side_effect=plain) as mock_request:
+            with pytest.raises(ValidationError):
+                await api.amend_metadata("soil_v1", {"note": "n"})
+        assert mock_request.await_count == 1   # no pointless retries
+
+    @pytest.mark.asyncio
+    async def test_amend_metadata_retry_budget_exhausted(self, api):
+        fact = {"uuid": "soil_v1", "type": "Note", "data": {}, "metadata": {}}
+        looping = ValidationError(
+            "superseded", details={"superseded_by": "soil_v1"}  # self-referential
+        )
+        with patch.object(api, "get", new_callable=AsyncMock, return_value=fact), \
+             patch.object(api, "_request", new_callable=AsyncMock,
+                          side_effect=looping):
+            with pytest.raises(MemoGardenClientError, match="retry budget exhausted"):
+                await api.amend_metadata("soil_v1", {"note": "n"})
+
+    @pytest.mark.asyncio
+    async def test_amend_scopes_sends_full_replacement_list(self, api):
+        fact = {"uuid": "soil_v1", "type": "Note", "data": {"description": "x"},
+                "metadata": {"scopes": ["core_old"], "account": "gmail"}}
+        amended = {"uuid": "soil_v2", "type": "Note"}
+        with patch.object(api, "get", new_callable=AsyncMock, return_value=fact), \
+             patch.object(api, "_request", new_callable=AsyncMock,
+                          return_value=amended) as mock_request:
+            result = await api.amend_scopes("soil_v1", ["core_new1", "core_new2"])
+
+        assert result == amended
+        sent = mock_request.call_args[0][0]
+        assert sent["metadata"]["scopes"] == ["core_new1", "core_new2"]
+        assert sent["metadata"]["account"] == "gmail"

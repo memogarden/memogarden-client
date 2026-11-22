@@ -378,6 +378,97 @@ class SemanticAPI:
         request = AmendRequest(target=target, data=data, canonical_at=canonical_at, metadata=metadata)
         return await self._request(request.model_dump())
 
+    # Bounded retry for the amend sugar: the server's superseded 400 carries
+    # details.superseded_by (the resolve-and-retry contract, system#14) —
+    # retarget and retry while it keeps naming a newer version. Chains are
+    # human-scale; exhausting the budget means a pathological (or cycling)
+    # chain — surface that instead of looping forever.
+    _MAX_AMEND_RETRIES = 5
+
+    async def _amend_resolving(
+        self,
+        target: str,
+        data: dict[str, Any],
+        metadata: dict[str, Any],
+        canonical_at: str | None,
+    ) -> dict[str, Any]:
+        """Amend with resolve-and-retry along the supersedes chain.
+
+        The raw amend verb 400s on a historical (superseded) target —
+        correct strictness at the core layer, but every caller would have to
+        hand-roll the retry. This follows the chain instead: on the
+        superseded error, retarget to details.superseded_by and retry
+        (bounded), passing the ORIGINAL data through each time.
+        """
+        current = target
+        for _attempt in range(self._MAX_AMEND_RETRIES):
+            try:
+                request = AmendRequest(
+                    target=current, data=data, canonical_at=canonical_at, metadata=metadata
+                )
+                return await self._request(request.model_dump())
+            except ValidationError as exc:
+                nxt = (exc.details or {}).get("superseded_by")
+                if not nxt:
+                    raise
+                current = nxt
+        raise MemoGardenClientError(
+            f"amend retry budget exhausted (supersedes chain too deep or cyclic): {target}",
+            details={"target": target, "last_target": current},
+        )
+
+    async def amend_metadata(
+        self,
+        target: str,
+        patch: dict[str, Any],
+        canonical_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Amend only a fact's metadata on its LIVE version (resolve-and-retry).
+
+        Fetches the fact, resolves a historical uuid forward through the
+        supersedes chain (the server's superseded 400 names each next hop),
+        merges `patch` over the original metadata, and passes the original
+        data through unchanged — the API requires data on amend, and
+        omitting it is the gotcha that 50/50-failed the 2026-11-22
+        family_reset pilot. canonical_at is preserved unless overridden.
+
+        Args:
+            target: Item UUID (any version in the fact's chain)
+            patch: metadata keys to overlay on the original's metadata
+            canonical_at: Optional explicit subjective time
+
+        Returns:
+            Created amendment Item dict
+        """
+        fact = await self.get(target)
+        merged = {**(fact.get("metadata") or {}), **patch}
+        return await self._amend_resolving(
+            target, fact.get("data") or {}, merged, canonical_at
+        )
+
+    async def amend_scopes(
+        self,
+        target: str,
+        scopes: list[str],
+        canonical_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Relabel a fact's scope labels on its LIVE version (resolve-and-retry).
+
+        Thin wrapper over amend_metadata writing {"scopes": scopes} — the
+        canonical relabel path (RFC-015 triage decisions are scope writes).
+        Sends the FULL desired scope list: amend overlays metadata
+        wholesale, and D2's symmetric label gate applies server-side.
+
+        Args:
+            target: Item UUID (any version in the fact's chain)
+            scopes: replacement scope label list
+            canonical_at: Optional explicit subjective time
+
+        Returns:
+            Created amendment Item dict
+        """
+        return await self.amend_metadata(target, {"scopes": list(scopes)}, canonical_at)
+
     # ========================================================================
     # Relation Operations
     # ========================================================================

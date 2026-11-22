@@ -791,11 +791,10 @@ async def _relabel_fact(
             "note": "labels unchanged after resolution",
         }
 
-    result = await semantic.amend(
-        target=fact_id,
-        data=fact.get("data") or {},
-        metadata={"scopes": new_labels},
-    )
+    # system#14: amend_scopes resolves a historical (superseded) fact_id
+    # forward through the supersedes chain and passes data through — the
+    # raw amend 400s on historical uuids.
+    result = await semantic.amend_scopes(fact_id, new_labels)
     return {
         "fact": fact_id,
         "scopes": [f"core_{u}" for u in new_labels],
