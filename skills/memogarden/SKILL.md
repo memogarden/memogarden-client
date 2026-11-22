@@ -92,6 +92,13 @@ systemctl --user restart memogarden        # user unit — plain systemctl won't
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8600/health   # expect 200
 ```
 
+A deploy is only done when the restart + health check above both ran —
+an un-restarted deploy is an undeployed one. **Single-user reality
+(2026-11-22): there is no staging environment — prod
+(operator.ngjunsiang.me → 127.0.0.1:8600) doubles as the test
+environment.** Keep main deployable, verify on prod immediately after
+restart, and treat operator feedback there as the acceptance gate.
+
 ⚠️ **If auth starts returning 500 after a deploy**: the service venv has
 stale non-editable package snapshots shadowing the repos. Diagnose:
 
