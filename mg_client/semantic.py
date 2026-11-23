@@ -228,6 +228,7 @@ class SemanticAPI:
         target: str,
         set_fields: dict[str, Any] | None = None,
         unset: list[str] | None = None,
+        cascade_series: bool = True,
     ) -> dict[str, Any]:
         """Edit an entity or relation.
 
@@ -235,6 +236,9 @@ class SemanticAPI:
             target: Entity or relation UUID
             set_fields: Fields to add/update
             unset: Field names to remove
+            cascade_series: scope edits cascade to the target's recurring
+                series (api#94, default True) — false for an instance-only
+                override
 
         Returns:
             Updated entity dict
@@ -245,7 +249,9 @@ class SemanticAPI:
             ...     set_fields={"data.label": "New Label"}
             ... )
         """
-        request = EditRequest(target=target, set=set_fields, unset=unset)
+        request = EditRequest(
+            target=target, set=set_fields, unset=unset, cascade_series=cascade_series
+        )
         return await self._request(request.model_dump())
 
     async def forget(self, target: str) -> dict[str, Any]:
