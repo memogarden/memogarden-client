@@ -72,6 +72,11 @@ class EditRequest(BaseModel):
     target: str = Field(..., description="Entity or relation UUID")
     set: dict[str, Any] | None = Field(default=None)
     unset: list[str] | None = Field(default=None)
+    # api#94: scope edits on a recurring-series member cascade to the whole
+    # series by default; false scopes the single instance only. Servers
+    # older than the field ignore the extra key (pydantic default), so the
+    # addition is compatible in both directions.
+    cascade_series: bool = Field(default=True)
 
 
 class ForgetRequest(BaseModel):
