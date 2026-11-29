@@ -43,8 +43,16 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
   verb design: RFC-005.
 - **Python**: `mg_client.MemoGardenClient(base_url=..., api_key=...)` (this
   repo, `memogarden-client`; installed on PATH as the `memogarden` CLI via uv).
-- **CLI**: `memogarden <verb> <noun>` — currently `memogarden register
-  provider`; data operations go through the Semantic API.
+- **CLI**: `memogarden <verb> <noun>` — provider ops (`register/list/show/
+  run …`), scopes (`enter/leave`), `relabel fact`, `query` (add
+  `--op query_relation --source U --rel-target U --kind K` for relations;
+  note `--rel-target`, NOT `--target` — that abbreviates to `--target-type`),
+  and relations: `memogarden link SOURCE TARGET [--kind explicit_link]
+  [--horizon DAYS]` (UUIDs; `--session-name NAME` resolves a local
+  Terrarium session to its Session entity — session↔task linkage:
+  `memogarden link --session-name carousell-scooter <task-entity-uuid>`)
+  and `memogarden unlink RELATION_UUID`. Other data ops still go through
+  the Semantic API directly.
 - **Attribution**: a key bound to an Agent entity (RFC-010) attributes every
   operation to it — Action facts and the `/mg` envelope carry
   `actor = core_<agent uuid>`, `actor_type: "agent"`. Trace with
