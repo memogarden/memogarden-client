@@ -23,6 +23,11 @@ Supported (RFC-015 §5 — operator surface):
         memogarden run provider|providers
         memogarden import opml
 
+    Relations (Tier 2/3, RFC-002):
+        memogarden link SOURCE TARGET       (UUIDs; --session-name resolves
+                                            a local Terrarium session)
+        memogarden unlink RELATION_UUID
+
     Review & audit flows (Tier 3):
         memogarden enter SCOPE / leave SCOPE
         memogarden list triage|actions
@@ -42,6 +47,7 @@ import getpass
 import hashlib
 import json
 import os
+import platform
 import re
 import sys
 from datetime import UTC, datetime
@@ -401,16 +407,80 @@ def build_parser() -> argparse.ArgumentParser:
     query = sub.add_parser(
         "query", help="Generic /mg query passthrough (escape hatch)"
     )
-    query.add_argument("--type", dest="type_name", required=True, help="Fact/entity type")
+    query.add_argument(
+        "--op", choices=("query", "query_relation"), default="query",
+        help="Semantic op to ride (default: query)",
+    )
+    query.add_argument(
+        "--type", dest="type_name",
+        help="Fact/entity type (--op query; required for it)",
+    )
     query.add_argument(
         "--target-type", dest="target_type",
         choices=("fact", "entity", "relation"), default="fact",
     )
     query.add_argument(
         "--filter", action="append", metavar="KEY=VALUE",
-        help="Equality filter (VALUE parsed as JSON when possible). Repeatable",
+        help="Equality filter (VALUE parsed as JSON when possible). Repeatable (--op query)",
+    )
+    # --op query_relation filters (RFC-002 user relations)
+    query.add_argument("--source", help="query_relation: source uuid filter")
+    query.add_argument("--rel-target", dest="rel_target", help="query_relation: target uuid filter")
+    query.add_argument("--kind", help="query_relation: relation kind filter")
+    query.add_argument(
+        "--all", dest="all_", action="store_true",
+        help="query_relation: include expired relations (default: alive only)",
     )
     query.add_argument("--limit", type=int, default=50)
+
+    link = sub.add_parser(
+        "link",
+        help="Create a user relation between two objects (RFC-002; UUIDs are the refs)",
+    )
+    link.add_argument(
+        "source", nargs="?", default=None,
+        help="Source uuid (entity/item/artifact); with --session-name: the TARGET (single positional)",
+    )
+    link.add_argument("target", nargs="?", default=None, help="Target uuid")
+    link.add_argument(
+        "--session-name",
+        help=(
+            "Resolve SOURCE as the local Terrarium session entity by name "
+            "(natural key source=memogarden-sessions + session + machine)"
+        ),
+    )
+    link.add_argument("--machine", help="Host for --session-name (default: this host)")
+    link.add_argument(
+        "--created-after", dest="created_after",
+        help="Narrow --session-name matches: session created_at >= this ISO timestamp",
+    )
+    link.add_argument(
+        "--created-before", dest="created_before",
+        help="Narrow --session-name matches: session created_at <= this ISO timestamp",
+    )
+    link.add_argument(
+        "--source-type", dest="source_type",
+        choices=("item", "entity", "artifact"), default="entity",
+    )
+    link.add_argument(
+        "--target-type", dest="target_type",
+        choices=("item", "entity", "artifact", "fragment"), default="entity",
+    )
+    link.add_argument(
+        "--kind", default="explicit_link",
+        help="Relation kind (default: explicit_link; API validates against USER_RELATION_KINDS)",
+    )
+    link.add_argument(
+        "--horizon", type=int, default=7,
+        help="Initial time horizon in days (RFC-002 decay; default 7)",
+    )
+    link.add_argument(
+        "--metadata", action="append", metavar="KEY=VALUE",
+        help="Relation metadata (repeatable, e.g. link_purpose=session_for_task)",
+    )
+
+    unlink = sub.add_parser("unlink", help="Remove a user relation by uuid (RFC-002)")
+    unlink.add_argument("relation_uuid", help="Relation uuid (core_...)")
 
     track = sub.add_parser("track", help="Track an entity's provenance chain")
     track.add_argument("uuid", help="Entity uuid (core_...)")
@@ -1228,6 +1298,24 @@ def _cmd_relabel(args: argparse.Namespace) -> int:
 def _cmd_query(args: argparse.Namespace) -> int:
     url, auth = _resolve_flexible_auth(args)
     semantic = SemanticAPI(url, auth)
+    if args.op == "query_relation":
+        # query-only flags must not vanish silently into the relation path
+        if args.type_name or args.filter or args.target_type != "fact":
+            raise CliError(
+                "--type/--filter/--target-type apply to --op query only "
+                "(query_relation filters: --source/--rel-target/--kind)"
+            )
+        result = asyncio.run(semantic.query_relation(
+            source=args.source,
+            target=args.rel_target,
+            kind=args.kind,
+            alive_only=not args.all_,
+            limit=args.limit,
+        ))
+        print(json.dumps(result, indent=2))
+        return 0
+    if not args.type_name:
+        raise CliError("--op query requires --type (use --op query_relation for relations)")
     filters = _kv_pairs(args.filter)
     result = asyncio.run(semantic.query(
         type=args.type_name,
@@ -1235,6 +1323,149 @@ def _cmd_query(args: argparse.Namespace) -> int:
         target_type=args.target_type,
         count=args.limit,
     ))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+async def _resolve_session_uuid(
+    url: str,
+    auth: "AuthManager | str",
+    name: str,
+    machine: str | None = None,
+    created_after: str | None = None,
+    created_before: str | None = None,
+) -> str:
+    """Resolve a local Terrarium session name to its Session entity uuid.
+
+    Natural key: {source: 'memogarden-sessions', session, machine} — the
+    same key the sessions-importer drains by (RFC-013 C5). Strict: zero
+    matches raises (the entity appears on the session's first drain);
+    several matches raise unless a --created-after/--created-before
+    window narrows them to one.
+    """
+    semantic = SemanticAPI(url, auth)
+    filters = {
+        "source": "memogarden-sessions",
+        "session": name,
+        "machine": machine or platform.node(),
+    }
+    result = await semantic.query(
+        type="Session", filters=filters, target_type="entity", count=100,
+    )
+    matches = [
+        row for row in (result.get("results") or [])
+        if _session_created_in_window(row, created_after, created_before)
+    ]
+    if not matches:
+        raise CliError(
+            f"no Session entity for session={name!r} on {filters['machine']!r} "
+            "(it appears on the session's first drain — retry after the "
+            "ingest timer, or pass the entity uuid directly)"
+        )
+    if len(matches) > 1:
+        raise CliError(
+            f"{len(matches)} Session entities match session={name!r} — narrow "
+            "with --created-after/--created-before, or pass the uuid directly"
+        )
+    uuid = matches[0].get("uuid")
+    if not uuid:
+        raise CliError("Session entity row missing uuid field")
+    return uuid
+
+
+def _session_created_in_window(
+    row: dict[str, Any], created_after: Any, created_before: Any,
+) -> bool:
+    """ISO-timestamp window check over a Session entity row's data.created_at.
+
+    Parsed (fromisoformat) rather than lexicographic: the manifest writers
+    emit UTC +00:00 but the user may type Z-suffixed, offset, or naive
+    stamps. Naive values coerce to UTC. Bounds may be datetimes (the
+    pre-validated CLI path) or ISO strings. Missing/unparsable created_at
+    is excluded when a window narrows the field (conservative — can't
+    date-match, can't claim the slot) and passes when no window is given.
+    """
+    if not created_after and not created_before:
+        return True
+
+    def as_dt(value: Any) -> datetime:
+        if isinstance(value, datetime):
+            return value
+        dt = datetime.fromisoformat(value)
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+
+    raw = (row.get("data") or {}).get("created_at")
+    if not raw:
+        return False
+    try:
+        ts = datetime.fromisoformat(raw)
+    except ValueError:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    if created_after and ts < as_dt(created_after):
+        return False
+    if created_before and ts > as_dt(created_before):
+        return False
+    return True
+
+
+def _parse_user_iso(raw: str) -> datetime:
+    """Parse a user-supplied window bound; naive → UTC. Raises ValueError
+    on garbage (the caller surfaces it as a CliError)."""
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt
+
+
+def _cmd_link(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    semantic = SemanticAPI(url, auth)
+    source, target = args.source, args.target
+    if args.session_name:
+        # With --session-name the single positional IS the target (argparse
+        # would otherwise fill the source slot with it).
+        if target:
+            raise CliError(
+                "with --session-name, pass exactly one positional: TARGET "
+                "(SOURCE comes from the session resolution)"
+            )
+        target = source
+        if not target:
+            raise CliError("link needs TARGET (positional uuid; SOURCE may be --session-name)")
+        # Validate window bounds up front — garbage must fail with its own
+        # message, not masquerade as "no Session entity found".
+        try:
+            after = _parse_user_iso(args.created_after) if args.created_after else None
+            before = _parse_user_iso(args.created_before) if args.created_before else None
+        except ValueError as e:
+            raise CliError(
+                f"invalid --created-after/--created-before timestamp: {e}"
+            ) from None
+        source = asyncio.run(_resolve_session_uuid(
+            url, auth, args.session_name,
+            machine=args.machine,
+            created_after=after,
+            created_before=before,
+        ))
+    if not source or not target:
+        raise CliError("link needs SOURCE and TARGET (uuids; SOURCE may be --session-name)")
+    result = asyncio.run(semantic.link(
+        source=source,
+        target=target,
+        source_type=args.source_type,
+        target_type=args.target_type,
+        initial_horizon_days=args.horizon,
+        metadata=_kv_pairs(args.metadata) or None,
+    ))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _cmd_unlink(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    result = asyncio.run(SemanticAPI(url, auth).unlink(args.relation_uuid))
     print(json.dumps(result, indent=2))
     return 0
 
@@ -1336,6 +1567,8 @@ _HANDLERS = {
     "leave": _cmd_leave,
     "relabel": _cmd_relabel,
     "query": _cmd_query,
+    "link": _cmd_link,
+    "unlink": _cmd_unlink,
     "track": _cmd_track,
     "import": _cmd_import,
 }
