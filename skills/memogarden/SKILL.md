@@ -50,7 +50,9 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
   and relations: `memogarden link SOURCE TARGET [--kind explicit_link]
   [--horizon DAYS]` (UUIDs; `--session-name NAME` resolves a local
   Terrarium session to its Session entity — session↔task linkage:
-  `memogarden link --session-name carousell-scooter <task-entity-uuid>`)
+  `memogarden link --session-name carousell-scooter <task-entity-uuid>`;
+  add `--ensure-drained` for a fresh session (triggers one sessions run
+  and polls, instead of waiting for the hourly timer))
   and `memogarden unlink RELATION_UUID`. Other data ops still go through
   the Semantic API directly.
 - **Attribution**: a key bound to an Agent entity (RFC-010) attributes every

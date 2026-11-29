@@ -25,7 +25,9 @@ Supported (RFC-015 §5 — operator surface):
 
     Relations (Tier 2/3, RFC-002):
         memogarden link SOURCE TARGET       (UUIDs; --session-name resolves
-                                            a local Terrarium session)
+                                            a local Terrarium session,
+                                            --ensure-drained summons the
+                                            drain for a fresh one)
         memogarden unlink RELATION_UUID
 
     Review & audit flows (Tier 3):
@@ -477,6 +479,15 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument(
         "--metadata", action="append", metavar="KEY=VALUE",
         help="Relation metadata (repeatable, e.g. link_purpose=session_for_task)",
+    )
+    link.add_argument(
+        "--ensure-drained", dest="ensure_drained", action="store_true",
+        help=(
+            "With --session-name: when the Session entity isn't drained yet, "
+            "trigger one sessions-provider run and poll (~30s) instead of "
+            "being told to wait for the ingest timer — the generic "
+            "association flow in one command, any target schema type"
+        ),
     )
 
     unlink = sub.add_parser("unlink", help="Remove a user relation by uuid (RFC-002)")
@@ -1419,10 +1430,47 @@ def _parse_user_iso(raw: str) -> datetime:
     return dt
 
 
+async def _resolve_session_with_drain(
+    url: str, auth: "AuthManager | str", name: str, *, machine: str | None = None,
+    created_after: datetime | None = None, created_before: datetime | None = None,
+    ensure: bool = False,
+) -> str:
+    """--session-name resolution with one bounded drain-and-retry (generic
+    association ergonomics — no per-type nouns; the target side stays a
+    plain uuid). A fresh Terrarium session has no Session entity until the
+    drain first sees it; ``ensure`` lets the CLI summon that drain instead
+    of telling the caller to wait for the ingest timer."""
+    try:
+        return await _resolve_session_uuid(
+            url, auth, name, machine=machine,
+            created_after=created_after, created_before=created_before,
+        )
+    except CliError as e:
+        if not ensure or "first drain" not in str(e):
+            raise
+    print("session entity not yet drained — triggering one sessions-provider run",
+          file=sys.stderr)
+    await ProviderAPI(url, auth).run("sessions")
+    for _ in range(15):  # bounded: ~30s of polling for the server-side run
+        await asyncio.sleep(2)
+        try:
+            return await _resolve_session_uuid(
+                url, auth, name, machine=machine,
+                created_after=created_after, created_before=created_before,
+            )
+        except CliError:
+            continue
+    raise CliError(
+        "session entity still missing after the triggered drain — the run may "
+        "still be in flight; retry shortly or pass the entity uuid directly")
+
+
 def _cmd_link(args: argparse.Namespace) -> int:
     url, auth = _resolve_flexible_auth(args)
     semantic = SemanticAPI(url, auth)
     source, target = args.source, args.target
+    if args.ensure_drained and not args.session_name:
+        raise CliError("--ensure-drained only applies to --session-name resolution")
     if args.session_name:
         # With --session-name the single positional IS the target (argparse
         # would otherwise fill the source slot with it).
@@ -1443,11 +1491,12 @@ def _cmd_link(args: argparse.Namespace) -> int:
             raise CliError(
                 f"invalid --created-after/--created-before timestamp: {e}"
             ) from None
-        source = asyncio.run(_resolve_session_uuid(
+        source = asyncio.run(_resolve_session_with_drain(
             url, auth, args.session_name,
             machine=args.machine,
             created_after=after,
             created_before=before,
+            ensure=args.ensure_drained,
         ))
     if not source or not target:
         raise CliError("link needs SOURCE and TARGET (uuids; SOURCE may be --session-name)")
