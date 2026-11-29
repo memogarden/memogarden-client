@@ -260,6 +260,104 @@ class TestLinkErrors:
         assert body["filters"]["machine"] == _platform.node()
 
 
+class TestEnsureDrained:
+    """--ensure-drained: the GENERIC association flow — resolution that can
+    summon the drain for a fresh session. No per-type nouns; the target
+    side stays a plain uuid."""
+
+    def _patch_transport(self, query_results, ran):
+        """query_results: FIRST body is served until the sessions-provider
+        run fires, then the LAST body; the run POST is intercepted and
+        recorded into `ran`."""
+
+        def make_request():
+            async def request(self, method, url=None, json=None, headers=None, **kwargs):
+                if method == "POST" and url.endswith("/providers/sessions/run"):
+                    ran.append(url)
+                    response = _mock_response(202, {"name": "sessions", "run_id": "r1"})
+                    response.raise_for_status = Mock()
+                    return response
+                if url.endswith("/mg") and json is not None and json.get("op") == "link":
+                    response = _mock_response(200, {
+                        "ok": True, "result": {"relation_uuid": "core_r1"},
+                        "actor": "test",
+                        "timestamp": "2026-11-30T00:00:00.000+00:00",
+                    })
+                    response.raise_for_status = Mock()
+                    return response
+                if url.endswith("/mg") and json is not None and json.get("op") == "query":
+                    body = query_results[0] if not ran else query_results[-1]
+                    response = _mock_response(200, {
+                        "ok": True, "result": body, "actor": "test",
+                        "timestamp": "2026-11-30T00:00:00.000+00:00",
+                    })
+                    response.raise_for_status = Mock()
+                    return response
+                raise AssertionError(f"no route for {method} {url}")
+
+            return request
+
+        return patch("httpx.AsyncClient.request", new=make_request())
+
+    def test_ensure_triggers_run_and_retries(self, agent_env, capsys):
+        from unittest.mock import AsyncMock
+
+        empty = {"results": [], "total": 0}
+        hit = {"results": [{"uuid": "entity_sess1", "data": {
+            "source": "memogarden-sessions", "session": "fresh",
+            "machine": "js-xiaomi", "created_at": "2026-11-30T00:00:00.000+00:00",
+        }}], "total": 1}
+        ran = []
+        with patch("asyncio.sleep", new=AsyncMock(return_value=None)):
+            with self._patch_transport([empty, hit], ran):
+                code = main([
+                    "link", "--session-name", "fresh", "--machine", "js-xiaomi",
+                    "--ensure-drained", "entity_task1",
+                ])
+        assert code == 0, capsys.readouterr().err
+        assert ran, "provider run was triggered"
+        assert "triggering one sessions-provider run" in capsys.readouterr().err
+
+    def test_ensure_still_missing_errors_after_polling(self, agent_env, capsys):
+        from unittest.mock import AsyncMock
+
+        ran = []
+
+        def make_request():
+            async def request(self, method, url=None, json=None, headers=None, **kwargs):
+                if method == "POST" and url.endswith("/providers/sessions/run"):
+                    ran.append(url)
+                    response = _mock_response(202, {"name": "sessions", "run_id": "r1"})
+                    response.raise_for_status = Mock()
+                    return response
+                if url.endswith("/mg") and json is not None and json.get("op") == "query":
+                    response = _mock_response(200, {
+                        "ok": True, "result": {"results": [], "total": 0},
+                        "actor": "test",
+                        "timestamp": "2026-11-30T00:00:00.000+00:00",
+                    })
+                    response.raise_for_status = Mock()
+                    return response
+                raise AssertionError(f"no route for {method} {url}")
+
+            return request
+
+        with patch("asyncio.sleep", new=AsyncMock(return_value=None)):
+            with patch("httpx.AsyncClient.request", new=make_request()):
+                code = main([
+                    "link", "--session-name", "ghost", "--machine", "js-xiaomi",
+                    "--ensure-drained", "entity_task1",
+                ])
+        assert code == 1
+        assert "still missing after the triggered drain" in capsys.readouterr().err
+        assert ran, "the run was attempted"
+
+    def test_ensure_requires_session_name(self, agent_env, capsys):
+        code = main(["link", "--ensure-drained", "entity_s1", "entity_t1"])
+        assert code == 1
+        assert "only applies to --session-name" in capsys.readouterr().err
+
+
 class TestSessionWindow:
     def test_window_filters_iso_datetimes(self):
         row = {"data": {"created_at": "2026-11-29T10:00:00.000+00:00"}}
