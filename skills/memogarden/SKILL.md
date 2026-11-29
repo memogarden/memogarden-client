@@ -89,7 +89,14 @@ ln -s ~/memogarden/schemas ~/wt/memogarden/schemas                     # schemas
 awt register --path <wt> --task "<task>" --agent zcode
 ```
 
-Then `poetry install` inside each worktree (fresh venv per worktree).
+Then `poetry install` inside each worktree (fresh venv per worktree) — OR
+skip it: since the 2026-11-30 runner fix, `run_tests.sh` is
+worktree-aware and runs worktree code through the PRIMARY checkout's
+Poetry venv (worktree-first PYTHONPATH). memogarden-system worktrees
+additionally need `git submodule update --init system/schemas/memogarden`
+(the schema gitlink is empty in a fresh worktree — found live 2026-11-30;
+a workspace schemas symlink alone does NOT satisfy the loader, which
+searches the submodule mount first).
 
 **Deploy** (service runs from the MAIN checkouts, not worktrees):
 
