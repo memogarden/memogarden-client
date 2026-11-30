@@ -18,8 +18,8 @@ in the workspace — always read them for anything beyond this file:
 |------|------|
 | Workspace map, repo boundaries, commit rules | `~/memogarden/AGENTS.md` |
 | API reference (Semantic `/mg`, REST, auth, agents) | `~/memogarden/docs/api.md` |
-| Development workflow, constraints, anti-patterns | `~/memogarden/.claude/skills/memogarden-development/SKILL.md` (Claude Code skill — read as a document) |
-| Testing philosophy + workflows | `~/memogarden/.claude/skills/memogarden-testing/SKILL.md` |
+| Development workflow, constraints, anti-patterns | `~/.zcode/skills/memogarden-development/SKILL.md` (canonical; repo `.claude/skills/` archived 2026-12-01) |
+| Testing philosophy + workflows | `~/.zcode/skills/memogarden-testing/SKILL.md` |
 | Repo-by-repo structure | `~/memogarden/docs/repositories.md` |
 | Platform PRD / RFC index | `~/memogarden/plan/memogarden_prd_v0_11_0.md`, `plan/rfc_00*_*.md` |
 | Agent identity design | `plan/rfc_010_agent_identity_v1.md` |
@@ -143,4 +143,4 @@ to `nycomp` between sessions).
 This file's master lives in `~/memogarden/memogarden-client/skills/memogarden/SKILL.md`
 (versioned with the CLI). Installed copies at `~/.zcode/skills/memogarden`
 and `~/.agents/skills/memogarden` are symlinks to it — edit the master, not
-the links. Last verified against the deployed system: 2026-11-07.
+the links. Last verified against the deployed system: 2026-12-01.
