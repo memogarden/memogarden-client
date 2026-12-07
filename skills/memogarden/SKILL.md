@@ -1,11 +1,11 @@
 ---
 name: memogarden
-description: Work with MemoGarden — the personal memory system for financial transactions with an agent-first API. Use when authenticating as an agent to MemoGarden, reading or writing memogarden data (facts, transactions, artifacts, notes via the Semantic API), running the memogarden CLI or mg_client, developing/deploying/debugging the memogarden repos, or managing agent identity and API keys. Triggers include "memogarden", "mg_client", "semantic API", "/mg", "X-API-Key", "agent identity", "soil", "core.db", "provider", "ingest", "memogarden skill".
+description: Work with MemoGarden — a personal information system with AI agents as first-class users and an agent-first API. Use when authenticating as an agent to MemoGarden, reading or writing memogarden data (facts, transactions, artifacts, notes via the Semantic API), running the memogarden CLI or mg_client, developing/deploying/debugging the memogarden repos, or managing agent identity and API keys. Triggers include "memogarden", "mg_client", "semantic API", "/mg", "X-API-Key", "agent identity", "soil", "core.db", "provider", "ingest", "memogarden skill".
 ---
 
 # memogarden
 
-Personal memory system for financial transactions: immutable facts (Soil) +
+Personal information system with AI agents as first-class users: immutable facts (Soil) +
 mutable beliefs (Core), exposed through an agent-first Semantic API.
 **Agents are external consumers** — there are no memogarden agents inside the
 repos; any agent CLI (ZCode, Claude Code, ...) connects over HTTP with an
