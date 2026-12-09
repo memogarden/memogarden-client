@@ -12,6 +12,16 @@ This package provides a type-safe Python client for interacting with the MemoGar
 poetry install
 ```
 
+## CLI
+
+The package also installs the `memogarden` CLI (uv tool install from this repo).
+`/mg` data verbs resolve auth flag-first: an explicit `--api-key` forces the
+API-key transport (outranking any saved login session — relevant on shared boxes
+where an agent inherits the operator's session file), an explicit `--jwt` forces
+the JWT transport; flag-less calls fall back to `MEMOGARDEN_JWT` → session file
+→ `MEMOGARDEN_API_KEY`. Tier-2 provider verbs are key-first. See
+`docs/api.md` (workspace) § Operator CLI for the full verb grammar.
+
 ## Usage
 
 ### Async Client
