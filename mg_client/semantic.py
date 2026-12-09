@@ -33,12 +33,16 @@ from mg_client.models import (
     GetRequest,
     LeaveRequest,
     LinkRequest,
+    MatchCandidatesRequest,
     QueryRelationRequest,
     QueryRequest,
+    ReconcileRequest,
     SearchRequest,
     SemanticResponse,
+    StmtCompletenessRequest,
     TrackRequest,
     UnlinkRequest,
+    UnreconcileRequest,
     ActorType,
 )
 
@@ -588,6 +592,110 @@ class SemanticAPI:
             direction=direction,
             radius=radius,
             kind=kind,
+            limit=limit,
+        )
+        return await self._request(request.model_dump())
+
+    # ========================================================================
+    # Statement Reconciliation Operations
+    # ========================================================================
+
+    async def reconcile(
+        self,
+        tx: str,
+        artifact: str,
+        table_fp: str,
+        row_key: str,
+        match_method: Literal["manual", "candidate"] = "manual",
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """Link a transaction to a statement row (`reconciled_by`).
+
+        Creates the soil `system_relation` edge (source = tx entity,
+        target = stmt_row content address); idempotent on
+        UNIQUE(kind, source, target).
+
+        Args:
+            tx: Core Transaction entity UUID
+            artifact: Statement artifact UUID
+            table_fp: Content-addressed table fingerprint
+            row_key: Content-addressed row key
+            match_method: manual | candidate (how the link was decided)
+            note: Optional reconciliation note
+
+        Returns:
+            Created relation dict with completeness state
+        """
+        request = ReconcileRequest(
+            tx=tx,
+            artifact=artifact,
+            table_fp=table_fp,
+            row_key=row_key,
+            match_method=match_method,
+            note=note,
+        )
+        return await self._request(request.model_dump())
+
+    async def unreconcile(
+        self,
+        tx: str,
+        artifact: str,
+        table_fp: str,
+        row_key: str,
+    ) -> dict[str, Any]:
+        """Remove a transaction's `reconciled_by` edge to one row.
+
+        Args:
+            tx: Core Transaction entity UUID
+            artifact: Statement artifact UUID
+            table_fp: Content-addressed table fingerprint
+            row_key: Content-addressed row key
+
+        Returns:
+            Confirmation dict
+        """
+        request = UnreconcileRequest(
+            tx=tx,
+            artifact=artifact,
+            table_fp=table_fp,
+            row_key=row_key,
+        )
+        return await self._request(request.model_dump())
+
+    async def stmt_completeness(self, artifact: str) -> dict[str, Any]:
+        """Statement reconciliation completeness (row-centric).
+
+        Args:
+            artifact: Statement artifact UUID
+
+        Returns:
+            Completeness dict: rows linked/explained/open, reconciled flag
+        """
+        request = StmtCompletenessRequest(artifact=artifact)
+        return await self._request(request.model_dump())
+
+    async def match_candidates(
+        self,
+        artifact: str,
+        table_fp: str | None = None,
+        row_key: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Auto-match candidates for a statement (or one table/row).
+
+        Args:
+            artifact: Statement artifact UUID
+            table_fp: Optional narrow to one table
+            row_key: Optional narrow to one row
+            limit: Max candidates (default 20)
+
+        Returns:
+            Candidate dict with ranked tx matches
+        """
+        request = MatchCandidatesRequest(
+            artifact=artifact,
+            table_fp=table_fp,
+            row_key=row_key,
             limit=limit,
         )
         return await self._request(request.model_dump())

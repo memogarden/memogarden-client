@@ -30,6 +30,15 @@ Supported (RFC-015 §5 — operator surface):
                                             drain for a fresh one)
         memogarden unlink RELATION_UUID
 
+    Statement reconciliation (row-centric; schemas/relations.md):
+        memogarden reconcile TX ARTIFACT TABLE_FP ROW_KEY
+                                            [--match-method manual|candidate]
+                                            [--note TEXT]
+        memogarden unreconcile TX ARTIFACT TABLE_FP ROW_KEY
+        memogarden stmt-completeness ARTIFACT
+        memogarden match-candidates ARTIFACT [--table-fp FP] [--row-key RK]
+                                            [--limit N]
+
     Review & audit flows (Tier 3):
         memogarden enter SCOPE / leave SCOPE
         memogarden list triage|actions
@@ -492,6 +501,61 @@ def build_parser() -> argparse.ArgumentParser:
 
     unlink = sub.add_parser("unlink", help="Remove a user relation by uuid (RFC-002)")
     unlink.add_argument("relation_uuid", help="Relation uuid (core_...)")
+
+    # ------------------------------------------------------------------
+    # Statement reconciliation (row-centric; schemas/relations.md)
+    # ------------------------------------------------------------------
+
+    reconcile = sub.add_parser(
+        "reconcile",
+        help=(
+            "Link a transaction to a statement row (reconciled_by; "
+            "idempotent on kind+tx+row)"
+        ),
+    )
+    reconcile.add_argument("tx", help="Transaction entity uuid (core_...)")
+    reconcile.add_argument("artifact", help="Statement artifact uuid (core_...)")
+    reconcile.add_argument("table_fp", help="Table fingerprint (content-addressed)")
+    reconcile.add_argument("row_key", help="Row key (content-addressed)")
+    reconcile.add_argument(
+        "--match-method", dest="match_method",
+        choices=("manual", "candidate"), default="manual",
+        help="How the link was decided (default: manual)",
+    )
+    reconcile.add_argument("--note", help="Optional reconciliation note")
+
+    unreconcile_cmd = sub.add_parser(
+        "unreconcile",
+        help="Remove a transaction's reconciled_by edge to one statement row",
+    )
+    unreconcile_cmd.add_argument("tx", help="Transaction entity uuid (core_...)")
+    unreconcile_cmd.add_argument("artifact", help="Statement artifact uuid (core_...)")
+    unreconcile_cmd.add_argument("table_fp", help="Table fingerprint (content-addressed)")
+    unreconcile_cmd.add_argument("row_key", help="Row key (content-addressed)")
+
+    stmt_completeness = sub.add_parser(
+        "stmt-completeness",
+        help=(
+            "Statement reconciliation completeness (row-centric: every row "
+            "linked or explained)"
+        ),
+    )
+    stmt_completeness.add_argument("artifact", help="Statement artifact uuid (core_...)")
+
+    match_candidates = sub.add_parser(
+        "match-candidates",
+        help="List auto-match candidates for a statement (or one table/row)",
+    )
+    match_candidates.add_argument("artifact", help="Statement artifact uuid (core_...)")
+    match_candidates.add_argument(
+        "--table-fp", dest="table_fp", help="Narrow candidates to one table"
+    )
+    match_candidates.add_argument(
+        "--row-key", dest="row_key", help="Narrow candidates to one row"
+    )
+    match_candidates.add_argument(
+        "--limit", type=int, default=20, help="Max candidates (default 20)"
+    )
 
     track = sub.add_parser("track", help="Track an entity's provenance chain")
     track.add_argument("uuid", help="Entity uuid (core_...)")
@@ -1519,6 +1583,54 @@ def _cmd_unlink(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_reconcile(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    semantic = SemanticAPI(url, auth)
+    result = asyncio.run(semantic.reconcile(
+        tx=args.tx,
+        artifact=args.artifact,
+        table_fp=args.table_fp,
+        row_key=args.row_key,
+        match_method=args.match_method,
+        note=args.note,
+    ))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _cmd_unreconcile(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    semantic = SemanticAPI(url, auth)
+    result = asyncio.run(semantic.unreconcile(
+        tx=args.tx,
+        artifact=args.artifact,
+        table_fp=args.table_fp,
+        row_key=args.row_key,
+    ))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _cmd_stmt_completeness(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    result = asyncio.run(SemanticAPI(url, auth).stmt_completeness(args.artifact))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _cmd_match_candidates(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    semantic = SemanticAPI(url, auth)
+    result = asyncio.run(semantic.match_candidates(
+        artifact=args.artifact,
+        table_fp=args.table_fp,
+        row_key=args.row_key,
+        limit=args.limit,
+    ))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def _cmd_track(args: argparse.Namespace) -> int:
     url, auth = _resolve_flexible_auth(args)
     semantic = SemanticAPI(url, auth)
@@ -1618,6 +1730,10 @@ _HANDLERS = {
     "query": _cmd_query,
     "link": _cmd_link,
     "unlink": _cmd_unlink,
+    "reconcile": _cmd_reconcile,
+    "unreconcile": _cmd_unreconcile,
+    "stmt-completeness": _cmd_stmt_completeness,
+    "match-candidates": _cmd_match_candidates,
     "track": _cmd_track,
     "import": _cmd_import,
 }
