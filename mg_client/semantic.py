@@ -40,6 +40,7 @@ from mg_client.models import (
     SearchRequest,
     SemanticResponse,
     StmtCompletenessRequest,
+    StmtMeaningRequest,
     TrackRequest,
     UnlinkRequest,
     UnreconcileRequest,
@@ -697,6 +698,34 @@ class SemanticAPI:
             table_fp=table_fp,
             row_key=row_key,
             limit=limit,
+        )
+        return await self._request(request.model_dump())
+
+    async def stmt_meaning(
+        self,
+        artifact: str,
+        table_fp: str,
+        row_key: str,
+        meaning: str | None = None,
+    ) -> dict[str, Any]:
+        """Set or clear one statement row's agent-curated meaning.
+
+        Args:
+            artifact: Statement artifact UUID (core_ prefix optional)
+            table_fp: Table fingerprint (3 base36 chars)
+            row_key: Row key inside that table (3 base36 chars)
+            meaning: Canonical interpretation in the transaction source's
+                label vocabulary; omit (None) to clear
+
+        Returns:
+            Row state: artifact, table_fp, row_key, meaning,
+            content_version, artifact_version
+        """
+        request = StmtMeaningRequest(
+            artifact=artifact,
+            table_fp=table_fp,
+            row_key=row_key,
+            meaning=meaning,
         )
         return await self._request(request.model_dump())
 

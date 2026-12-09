@@ -300,6 +300,10 @@ class _SyncSemanticAPI:
         """Match candidates (sync wrapper)."""
         return self._run_async(self._async_api.match_candidates(*args, **kwargs))
 
+    def stmt_meaning(self, *args, **kwargs):
+        """Statement row meaning (sync wrapper)."""
+        return self._run_async(self._async_api.stmt_meaning(*args, **kwargs))
+
     def enter(self, *args, **kwargs):
         """Enter scope (sync wrapper)."""
         return self._run_async(self._async_api.enter(*args, **kwargs))

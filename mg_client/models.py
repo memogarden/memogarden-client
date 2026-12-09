@@ -209,6 +209,29 @@ class MatchCandidatesRequest(BaseModel):
     limit: int = Field(default=20, ge=1, le=1000)
 
 
+class StmtMeaningRequest(BaseModel):
+    """Request to set or clear one extracted row's curated meaning.
+
+    Writes the agent-curated canonical interpretation (in the transaction
+    source's label vocabulary) into the row inside the artifact's
+    extracted tables; `meaning` None or empty clears the field (absent
+    means uninterpreted). Provenance lives in the audit Action this op
+    writes — the row itself carries only the interpretation.
+    """
+    op: Literal["stmt.meaning"] = "stmt.meaning"
+    artifact: str = Field(
+        ...,
+        description="Statement artifact UUID (core_ prefix optional)"
+    )
+    table_fp: str = Field(..., description="Table fingerprint (3 base36 chars)")
+    row_key: str = Field(..., description="Row key inside that table (3 base36 chars)")
+    meaning: str | None = Field(
+        default=None,
+        description="Canonical interpretation in the source's label "
+                    "vocabulary; None or empty clears it"
+    )
+
+
 # ============================================================================
 # Context Operations (RFC-003)
 # ============================================================================

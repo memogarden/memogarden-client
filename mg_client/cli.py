@@ -38,6 +38,8 @@ Supported (RFC-015 §5 — operator surface):
         memogarden stmt-completeness ARTIFACT
         memogarden match-candidates ARTIFACT [--table-fp FP] [--row-key RK]
                                             [--limit N]
+        memogarden stmt-meaning ARTIFACT TABLE_FP ROW_KEY [--meaning TEXT]
+                                            (omit --meaning to clear)
 
     Review & audit flows (Tier 3):
         memogarden enter SCOPE / leave SCOPE
@@ -555,6 +557,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     match_candidates.add_argument(
         "--limit", type=int, default=20, help="Max candidates (default 20)"
+    )
+
+    stmt_meaning = sub.add_parser(
+        "stmt-meaning",
+        help=(
+            "Set or clear one statement row's agent-curated meaning "
+            "(in the transaction source's label vocabulary; provenance "
+            "in audit Action)"
+        ),
+    )
+    stmt_meaning.add_argument(
+        "artifact", help="Statement artifact uuid (core_ prefix optional)"
+    )
+    stmt_meaning.add_argument("table_fp", help="Table fingerprint (3 base36 chars)")
+    stmt_meaning.add_argument("row_key", help="Row key inside that table (3 base36 chars)")
+    stmt_meaning.add_argument(
+        "--meaning",
+        help=(
+            "Curated meaning to set (source's label vocabulary); "
+            "omit to clear"
+        ),
     )
 
     track = sub.add_parser("track", help="Track an entity's provenance chain")
@@ -1631,6 +1654,19 @@ def _cmd_match_candidates(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stmt_meaning(args: argparse.Namespace) -> int:
+    url, auth = _resolve_flexible_auth(args)
+    semantic = SemanticAPI(url, auth)
+    result = asyncio.run(semantic.stmt_meaning(
+        artifact=args.artifact,
+        table_fp=args.table_fp,
+        row_key=args.row_key,
+        meaning=args.meaning,
+    ))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def _cmd_track(args: argparse.Namespace) -> int:
     url, auth = _resolve_flexible_auth(args)
     semantic = SemanticAPI(url, auth)
@@ -1734,6 +1770,7 @@ _HANDLERS = {
     "unreconcile": _cmd_unreconcile,
     "stmt-completeness": _cmd_stmt_completeness,
     "match-candidates": _cmd_match_candidates,
+    "stmt-meaning": _cmd_stmt_meaning,
     "track": _cmd_track,
     "import": _cmd_import,
 }
