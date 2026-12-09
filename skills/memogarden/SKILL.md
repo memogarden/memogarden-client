@@ -53,8 +53,18 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
   `memogarden link --session-name carousell-scooter <task-entity-uuid>`;
   add `--ensure-drained` for a fresh session (triggers one sessions run
   and polls, instead of waiting for the hourly timer))
-  and `memogarden unlink RELATION_UUID`. Other data ops still go through
+  and `memogarden unlink RELATION_UUID`; statement reconciliation
+  (schemas/relations.md): `memogarden reconcile TX ARTIFACT TABLE_FP ROW_KEY
+  [--match-method manual|candidate] [--note TEXT]`, `unreconcile TX ARTIFACT
+  TABLE_FP ROW_KEY`, `stmt-completeness ARTIFACT`, `match-candidates ARTIFACT
+  [--table-fp FP] [--row-key RK] [--limit N]`, and `stmt-meaning ARTIFACT
+  TABLE_FP ROW_KEY [--meaning TEXT]` (omit --meaning to clear). Other data ops still go through
   the Semantic API directly.
+
+  ⚠️ **Agent attribution trap**: the CLI prefers a saved operator JWT session
+  (`resolve_jwt`: explicit > env > session file > API key). With an operator
+  `memogarden login` session on the box, CLI calls ride the OPERATOR identity.
+  Agent-attributed work → raw HTTP with `X-API-Key`.
 - **Attribution**: a key bound to an Agent entity (RFC-010) attributes every
   operation to it — Action facts and the `/mg` envelope carry
   `actor = core_<agent uuid>`, `actor_type: "agent"`. Trace with
