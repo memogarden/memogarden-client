@@ -284,6 +284,22 @@ class _SyncSemanticAPI:
         """Explore graph (sync wrapper)."""
         return self._run_async(self._async_api.explore(*args, **kwargs))
 
+    def reconcile(self, *args, **kwargs):
+        """Reconcile tx to statement row (sync wrapper)."""
+        return self._run_async(self._async_api.reconcile(*args, **kwargs))
+
+    def unreconcile(self, *args, **kwargs):
+        """Remove tx↔row reconciliation (sync wrapper)."""
+        return self._run_async(self._async_api.unreconcile(*args, **kwargs))
+
+    def stmt_completeness(self, *args, **kwargs):
+        """Statement completeness (sync wrapper)."""
+        return self._run_async(self._async_api.stmt_completeness(*args, **kwargs))
+
+    def match_candidates(self, *args, **kwargs):
+        """Match candidates (sync wrapper)."""
+        return self._run_async(self._async_api.match_candidates(*args, **kwargs))
+
     def enter(self, *args, **kwargs):
         """Enter scope (sync wrapper)."""
         return self._run_async(self._async_api.enter(*args, **kwargs))

@@ -1,6 +1,8 @@
 """Tests for the relation verbs: `memogarden link`, `memogarden unlink`,
 and `memogarden query --op query_relation` (RFC-002 surface + the
-Terrarium session↔task linkage convention).
+Terrarium session↔task linkage convention), plus the row-centric
+statement reconciliation verbs `reconcile`, `unreconcile`,
+`stmt-completeness`, and `match-candidates` (schemas/relations.md).
 
 The refs are UUIDs by design (schema-independent); `--session-name` is
 strict natural-key sugar over the `query` op — no create-on-spot (Session
@@ -195,6 +197,157 @@ class TestUnlink:
         assert code == 0
         body = [b for _, _, b in calls if b and b.get("op") == "unlink"][0]
         assert body == {"op": "unlink", "target": "core_r1"}
+
+
+class TestReconcile:
+    """Row-centric reconciliation verbs (schemas/relations.md): tx →
+    stmt_row row ref, request shapes fixed by the /mg ops."""
+
+    def test_reconcile_posts_row_address_with_defaults(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "reconcile": (200, {"relation_uuid": "soil_r1", "completeness": {"rows_open": 0}}),
+        })
+        with patcher:
+            code = main(["reconcile", "core_tx1", "core_art1", "a7k", "m3p"])
+        assert code == 0
+        bodies = [b for _, _, b in calls if b and b.get("op") == "reconcile"]
+        assert len(bodies) == 1
+        body = bodies[0]
+        assert body == {
+            "op": "reconcile",
+            "tx": "core_tx1",
+            "artifact": "core_art1",
+            "table_fp": "a7k",
+            "row_key": "m3p",
+            "match_method": "manual",
+            "note": None,
+        }
+        out = json.loads(capsys.readouterr().out)
+        assert out["relation_uuid"] == "soil_r1"
+
+    def test_reconcile_match_method_and_note(self, agent_env):
+        calls, patcher = _mg_routes({"reconcile": (200, {"relation_uuid": "soil_r2"})})
+        with patcher:
+            code = main([
+                "reconcile", "core_tx1", "core_art1", "a7k", "m3p",
+                "--match-method", "candidate",
+                "--note", "invoice split",
+            ])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "reconcile"][0]
+        assert body["match_method"] == "candidate"
+        assert body["note"] == "invoice split"
+
+    def test_reconcile_rejects_bad_match_method(self, agent_env, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["reconcile", "core_tx1", "core_art1", "a7k", "m3p",
+                  "--match-method", "guess"])
+        assert exc.value.code == 2
+        assert "invalid choice" in capsys.readouterr().err
+
+    def test_reconcile_requires_all_four_positionals(self, agent_env, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["reconcile", "core_tx1", "core_art1", "a7k"])
+        assert exc.value.code == 2
+        assert "row_key" in capsys.readouterr().err
+
+    def test_reconcile_server_error_surfaces_as_cli_error(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "reconcile": (409, {"error": {"type": "ConflictError", "message": "already linked"}},
+            ),
+        })
+        with patcher:
+            code = main(["reconcile", "core_tx1", "core_art1", "a7k", "m3p"])
+        assert code == 1
+        assert capsys.readouterr().err.strip(), "error message printed"
+
+
+class TestUnreconcile:
+    def test_unreconcile_posts_row_address(self, agent_env, capsys):
+        calls, patcher = _mg_routes({"unreconcile": (200, {"removed": True})})
+        with patcher:
+            code = main(["unreconcile", "core_tx1", "core_art1", "a7k", "m3p"])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "unreconcile"][0]
+        assert body == {
+            "op": "unreconcile",
+            "tx": "core_tx1",
+            "artifact": "core_art1",
+            "table_fp": "a7k",
+            "row_key": "m3p",
+        }
+        out = json.loads(capsys.readouterr().out)
+        assert out["removed"] is True
+
+    def test_unreconcile_requires_all_four_positionals(self, agent_env, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["unreconcile", "core_tx1", "core_art1"])
+        assert exc.value.code == 2
+        assert "table_fp" in capsys.readouterr().err
+
+
+class TestStmtCompleteness:
+    def test_stmt_completeness_posts_artifact(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "stmt.completeness": (200, {
+                "artifact": "core_art1", "rows_total": 12,
+                "rows_linked": 10, "rows_explained": 1, "rows_open": 1,
+                "reconciled": False,
+            }),
+        })
+        with patcher:
+            code = main(["stmt-completeness", "core_art1"])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "stmt.completeness"][0]
+        assert body == {"op": "stmt.completeness", "artifact": "core_art1"}
+        out = json.loads(capsys.readouterr().out)
+        assert out["rows_open"] == 1
+        assert out["reconciled"] is False
+
+    def test_stmt_completeness_requires_artifact(self, agent_env, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["stmt-completeness"])
+        assert exc.value.code == 2
+        assert "artifact" in capsys.readouterr().err
+
+
+class TestMatchCandidates:
+    def test_match_candidates_defaults(self, agent_env):
+        calls, patcher = _mg_routes({"match.candidates": (200, {"candidates": []})})
+        with patcher:
+            code = main(["match-candidates", "core_art1"])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "match.candidates"][0]
+        assert body == {
+            "op": "match.candidates",
+            "artifact": "core_art1",
+            "table_fp": None,
+            "row_key": None,
+            "limit": 20,
+        }
+
+    def test_match_candidates_filters_and_limit(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "match.candidates": (200, {"candidates": [{"tx": "core_tx9"}]}),
+        })
+        with patcher:
+            code = main([
+                "match-candidates", "core_art1",
+                "--table-fp", "a7k", "--row-key", "m3p", "--limit", "5",
+            ])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "match.candidates"][0]
+        assert body["table_fp"] == "a7k"
+        assert body["row_key"] == "m3p"
+        assert body["limit"] == 5
+        out = json.loads(capsys.readouterr().out)
+        assert out["candidates"][0]["tx"] == "core_tx9"
+
+    def test_match_candidates_rejects_non_int_limit(self, agent_env, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["match-candidates", "core_art1", "--limit", "many"])
+        assert exc.value.code == 2
+        assert "invalid int value" in capsys.readouterr().err
 
 
 class TestQueryRelation:

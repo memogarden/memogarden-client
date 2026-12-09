@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 # ============================================================================
 
 ActorType = Literal["operator", "agent", "system"]
+MatchMethod = Literal["manual", "candidate"]
 RelationKind = Literal["explicit_link"]
 RelationSourceTargetType = Literal["item", "entity", "artifact"]
 RelationTargetType = Literal["item", "entity", "artifact", "fragment"]
@@ -160,6 +161,52 @@ class ExploreRequest(BaseModel):
     radius: int | None = Field(default=None, ge=1)
     kind: str | None = Field(default=None)
     limit: int = Field(default=100, ge=1, le=1000)
+
+
+# ============================================================================
+# Statement Reconciliation Operations
+# ============================================================================
+
+class ReconcileRequest(BaseModel):
+    """Request to link a transaction to a statement row (`reconciled_by`).
+
+    The server derives the full target grammar
+    `stmt_row:<artifact_uuid>#^<table_fp>:<row_key>` (target_type `stmt_row`)
+    from these fields; creation-time audit context rides the attributed
+    Action, not the relation row (schemas/relations.md).
+    """
+    op: Literal["reconcile"] = "reconcile"
+    tx: str = Field(..., description="Core Transaction entity UUID")
+    artifact: str = Field(..., description="Statement artifact UUID")
+    table_fp: str = Field(..., description="Content-addressed table fingerprint")
+    row_key: str = Field(..., description="Content-addressed row key")
+    match_method: MatchMethod = Field(default="manual", description="manual | candidate")
+    note: str | None = Field(default=None, description="Optional reconciliation note")
+
+
+class UnreconcileRequest(BaseModel):
+    """Request to remove a transaction's `reconciled_by` edge to one row."""
+    op: Literal["unreconcile"] = "unreconcile"
+    tx: str = Field(..., description="Core Transaction entity UUID")
+    artifact: str = Field(..., description="Statement artifact UUID")
+    table_fp: str = Field(..., description="Content-addressed table fingerprint")
+    row_key: str = Field(..., description="Content-addressed row key")
+
+
+class StmtCompletenessRequest(BaseModel):
+    """Request statement reconciliation completeness (row-centric:
+    every row linked or explained)."""
+    op: Literal["stmt.completeness"] = "stmt.completeness"
+    artifact: str = Field(..., description="Statement artifact UUID")
+
+
+class MatchCandidatesRequest(BaseModel):
+    """Request auto-match candidates for a statement (or one table/row)."""
+    op: Literal["match.candidates"] = "match.candidates"
+    artifact: str = Field(..., description="Statement artifact UUID")
+    table_fp: str | None = Field(default=None, description="Narrow to one table")
+    row_key: str | None = Field(default=None, description="Narrow to one row")
+    limit: int = Field(default=20, ge=1, le=1000)
 
 
 # ============================================================================
