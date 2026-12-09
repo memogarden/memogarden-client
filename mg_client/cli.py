@@ -123,12 +123,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--api-key",
         default=None,
-        help="API key, mg_sk_... (default: MEMOGARDEN_API_KEY environment variable)",
+        help=(
+            "API key, mg_sk_... (passed explicitly: forces the API-key "
+            "transport, outranking any login session; default: "
+            "MEMOGARDEN_API_KEY environment variable)"
+        ),
     )
     parser.add_argument(
         "--jwt",
         default=None,
-        help="Operator JWT (default: MEMOGARDEN_JWT, then the login session)",
+        help=(
+            "Operator JWT (explicit flag forces JWT transport; default: "
+            "MEMOGARDEN_JWT, then the login session)"
+        ),
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
@@ -767,20 +774,33 @@ def _resolve_jwt_auth(args: argparse.Namespace) -> tuple[str, AuthManager]:
 
 
 def _resolve_flexible_auth(args: argparse.Namespace) -> tuple[str, AuthManager]:
-    """JWT when a session exists, API key otherwise (for /mg data verbs).
+    """Explicit flags win immediately; flag-less calls keep the
+    JWT-session ergonomics chain (for /mg data verbs).
 
-    enter/leave/query/track/relabel/list actions are usable by both the
-    operator (JWT) and bound agents (API key) — same verbs, different
-    principals.
+    Flag order (both passed = --api-key wins): --api-key forces the
+    agent API-key transport, --jwt forces the JWT transport. Only then
+    the flag-less chain: MEMOGARDEN_JWT > login session file > API key
+    (env or _resolve_connection). Rationale: on a shared box an agent
+    process inherits the operator's session file — an explicitly passed
+    --api-key must not silently lose to a session it never created;
+    the env var does NOT jump the queue so operator shells exporting
+    MEMOGARDEN_API_KEY keep riding their JWT session.
     """
+    api_key = getattr(args, "api_key", None)
+    if api_key:
+        url = (args.url or os.environ.get("MEMOGARDEN_URL")
+               or (load_session() or {}).get("url"))
+        if not url:
+            raise CliError("no API URL: use --url or set MEMOGARDEN_URL")
+        return url, AuthManager(api_key=api_key)
     jwt, session_url = resolve_jwt(getattr(args, "jwt", None))
     if jwt:
         url = args.url or os.environ.get("MEMOGARDEN_URL") or session_url
         if not url:
             raise CliError("no API URL: use --url or set MEMOGARDEN_URL")
         return url, AuthManager(jwt=jwt)
-    url, api_key = _resolve_connection(args)
-    return url, AuthManager(api_key=api_key)
+    url, api_key2 = _resolve_connection(args)
+    return url, AuthManager(api_key=api_key2)
 
 
 async def _resolve_agent_id(api: OperatorAPI, reference: str) -> str:
