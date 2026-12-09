@@ -2,7 +2,8 @@
 and `memogarden query --op query_relation` (RFC-002 surface + the
 Terrarium session↔task linkage convention), plus the row-centric
 statement reconciliation verbs `reconcile`, `unreconcile`,
-`stmt-completeness`, and `match-candidates` (schemas/relations.md).
+`stmt-completeness`, `match-candidates`, and `stmt-meaning`
+(schemas/relations.md).
 
 The refs are UUIDs by design (schema-independent); `--session-name` is
 strict natural-key sugar over the `query` op — no create-on-spot (Session
@@ -348,6 +349,71 @@ class TestMatchCandidates:
             main(["match-candidates", "core_art1", "--limit", "many"])
         assert exc.value.code == 2
         assert "invalid int value" in capsys.readouterr().err
+
+
+class TestStmtMeaning:
+    """`stmt-meaning` sets or clears one row's agent-curated meaning
+    (source label vocabulary; provenance in audit Action)."""
+
+    def test_stmt_meaning_sets_meaning(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "stmt.meaning": (200, {
+                "artifact": "core_art1", "table_fp": "a7k", "row_key": "m3p",
+                "meaning": "NETS Payment to HUGE POOL STORE",
+                "content_version": "b2x", "artifact_version": 4,
+            }),
+        })
+        with patcher:
+            code = main([
+                "stmt-meaning", "core_art1", "a7k", "m3p",
+                "--meaning", "NETS Payment to HUGE POOL STORE",
+            ])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "stmt.meaning"][0]
+        assert body == {
+            "op": "stmt.meaning",
+            "artifact": "core_art1",
+            "table_fp": "a7k",
+            "row_key": "m3p",
+            "meaning": "NETS Payment to HUGE POOL STORE",
+        }
+        out = json.loads(capsys.readouterr().out)
+        assert out["meaning"] == "NETS Payment to HUGE POOL STORE"
+        assert out["content_version"] == "b2x"
+
+    def test_stmt_meaning_omitted_clears(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "stmt.meaning": (200, {
+                "artifact": "core_art1", "table_fp": "a7k", "row_key": "m3p",
+                "meaning": None, "content_version": "c3y", "artifact_version": 5,
+            }),
+        })
+        with patcher:
+            code = main(["stmt-meaning", "core_art1", "a7k", "m3p"])
+        assert code == 0
+        body = [b for _, _, b in calls if b and b.get("op") == "stmt.meaning"][0]
+        assert body["meaning"] is None
+        out = json.loads(capsys.readouterr().out)
+        assert out["meaning"] is None
+
+    def test_stmt_meaning_requires_all_three_positionals(self, agent_env, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["stmt-meaning", "core_art1", "a7k"])
+        assert exc.value.code == 2
+        assert "row_key" in capsys.readouterr().err
+
+    def test_stmt_meaning_server_error_surfaces_as_cli_error(self, agent_env, capsys):
+        calls, patcher = _mg_routes({
+            "stmt.meaning": (404, {
+                "error": {"type": "ResourceNotFound",
+                          "message": "stmt_row not found in extracted tables"},
+            }),
+        })
+        with patcher:
+            code = main(["stmt-meaning", "core_art1", "a7k", "m3p",
+                         "--meaning", "NETS Payment to HUGE POOL STORE"])
+        assert code == 1
+        assert capsys.readouterr().err.strip(), "error message printed"
 
 
 class TestQueryRelation:
