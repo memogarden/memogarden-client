@@ -11,7 +11,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from mg_client.auth import AuthManager
-from mg_client.cli import CliError, build_parser, main
+from mg_client.cli import (
+    CliError,
+    _resolve_flexible_auth,
+    build_parser,
+    main,
+)
 from mg_client.identity import OperatorAPI
 from mg_client.operators import OperatorReadsAPI
 from mg_client.session import (
@@ -106,6 +111,81 @@ class TestSessionStore:
         save_session("http://x", "session-tok")
         jwt, _ = resolve_jwt("flag-tok")
         assert jwt == "flag-tok"
+
+
+# ============================================================================
+# Flexible auth resolution (/mg data verbs) — explicit flags jump the queue
+# ============================================================================
+
+
+class TestFlexibleAuthResolution:
+    """_resolve_flexible_auth flag precedence (shared-box rule).
+
+    An explicitly passed --api-key or --jwt wins immediately, ahead of
+    the login session file: an agent process on a shared box inherits
+    the operator's session, and its explicit flag must not silently
+    lose to a session it never created. Flag-less calls keep the
+    operator chain — MEMOGARDEN_JWT > session file > API key — so the
+    MEMOGARDEN_API_KEY env var never outranks the operator's session.
+    """
+
+    @pytest.fixture
+    def session_env(self, monkeypatch, tmp_path):
+        """Hermetic base: isolated config dir, no ambient env credentials."""
+        monkeypatch.setenv("MEMOGARDEN_CONFIG_DIR", str(tmp_path / "cfg"))
+        monkeypatch.delenv("MEMOGARDEN_JWT", raising=False)
+        monkeypatch.delenv("MEMOGARDEN_API_KEY", raising=False)
+        monkeypatch.delenv("MEMOGARDEN_URL", raising=False)
+        return tmp_path / "cfg"
+
+    def _args(self, *flags) -> argparse.Namespace:
+        """Parse a real /mg verb invocation (global flags precede the verb)."""
+        return build_parser().parse_args([*flags, "enter", "Personal"])
+
+    def test_api_key_flag_beats_saved_session(self, session_env):
+        save_session("http://session-host:8600", "session-jwt-token")
+        url, auth = _resolve_flexible_auth(
+            self._args("--api-key", "mg_sk_agent_explicit00"))
+        assert auth.auth_type == "api_key"
+        assert auth.api_key == "mg_sk_agent_explicit00"
+        assert auth.jwt is None
+        assert auth.get_headers() == {"X-API-Key": "mg_sk_agent_explicit00"}
+        # Connectivity still falls back to the session's stored URL.
+        assert url == "http://session-host:8600"
+
+    def test_jwt_flag_beats_saved_session(self, session_env, monkeypatch):
+        save_session("http://session-host:8600", "session-jwt-token")
+        monkeypatch.setenv("MEMOGARDEN_URL", "http://localhost:8600")
+        url, auth = _resolve_flexible_auth(self._args("--jwt", "flag-jwt-token"))
+        assert auth.auth_type == "jwt"
+        assert auth.jwt == "flag-jwt-token"  # flag token, not the session's
+        assert auth.api_key is None
+
+    def test_env_api_key_does_not_beat_saved_session(self, session_env, monkeypatch):
+        monkeypatch.setenv("MEMOGARDEN_API_KEY", "mg_sk_agent_env0000000")
+        save_session("http://session-host:8600", "session-jwt-token")
+        url, auth = _resolve_flexible_auth(self._args())
+        assert auth.auth_type == "jwt"
+        assert auth.jwt == "session-jwt-token"  # operator keeps riding the session
+        assert auth.api_key is None
+        assert url == "http://session-host:8600"
+
+    def test_both_flags_api_key_wins(self, session_env, monkeypatch):
+        monkeypatch.setenv("MEMOGARDEN_URL", "http://localhost:8600")
+        url, auth = _resolve_flexible_auth(self._args(
+            "--api-key", "mg_sk_agent_explicit00", "--jwt", "flag-jwt-token"))
+        assert auth.auth_type == "api_key"
+        assert auth.api_key == "mg_sk_agent_explicit00"
+        assert auth.jwt is None
+
+    def test_no_flags_no_env_no_session_falls_to_connection_error(
+            self, session_env, monkeypatch):
+        args = self._args()
+        with pytest.raises(CliError, match="no API URL"):
+            _resolve_flexible_auth(args)
+        monkeypatch.setenv("MEMOGARDEN_URL", "http://localhost:8600")
+        with pytest.raises(CliError, match="no API key"):
+            _resolve_flexible_auth(args)
 
 
 # ============================================================================

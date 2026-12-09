@@ -61,10 +61,12 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
   TABLE_FP ROW_KEY [--meaning TEXT]` (omit --meaning to clear). Other data ops still go through
   the Semantic API directly.
 
-  ⚠️ **Agent attribution trap**: the CLI prefers a saved operator JWT session
-  (`resolve_jwt`: explicit > env > session file > API key). With an operator
-  `memogarden login` session on the box, CLI calls ride the OPERATOR identity.
-  Agent-attributed work → raw HTTP with `X-API-Key`.
+  ⚠️ **Agent attribution trap**: flag-less CLI calls prefer the saved operator
+  JWT session (`MEMOGARDEN_JWT` env > session file > API key). With an operator
+  `memogarden login` session on the box, flag-less calls ride the OPERATOR
+  identity. Agent-attributed work → pass `--api-key` explicitly (flag forces
+  the API-key transport, outranking any session) or use raw HTTP with
+  `X-API-Key`.
 - **Attribution**: a key bound to an Agent entity (RFC-010) attributes every
   operation to it — Action facts and the `/mg` envelope carry
   `actor = core_<agent uuid>`, `actor_type: "agent"`. Trace with
