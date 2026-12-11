@@ -47,6 +47,16 @@ Supported (RFC-015 §5 — operator surface):
         memogarden relabel fact
         memogarden query / track
 
+    Notifications (attention objects; schemas/types/entities/
+            notification.schema.json):
+        memogarden notifications list
+            [--status active|withdrawn] [--origin mirrored|derived]
+            [--package P] [--emitter E] [--audience operator|agent]
+            [--limit N]                       (rides POST /mg op=query)
+        memogarden notifications show UUID    (entity + last 20 deltas)
+        memogarden notifications withdraw UUID --reason REASON
+            (REST: POST /api/v1/notifications/<uuid>/withdraw)
+
 Connection settings: --url / --api-key flags or MEMOGARDEN_URL /
 MEMOGARDEN_API_KEY (agent transport, X-API-Key); operator JWT from the
 session file written by `login` or MEMOGARDEN_JWT (Bearer).
@@ -73,7 +83,7 @@ from mg_client.auth import AuthManager
 from mg_client.exceptions import MemoGardenClientError
 from mg_client.identity import OperatorAPI
 from mg_client.opml import OPMLParseError, parse_opml
-from mg_client.operators import OperatorReadsAPI
+from mg_client.operators import NotificationsAPI, OperatorReadsAPI
 from mg_client.providers import ProviderAPI, RegisterProviderRequest
 from mg_client.semantic import SemanticAPI
 from mg_client.session import clear_session, load_session, resolve_jwt, save_session
@@ -590,6 +600,57 @@ def build_parser() -> argparse.ArgumentParser:
     track = sub.add_parser("track", help="Track an entity's provenance chain")
     track.add_argument("uuid", help="Entity uuid (core_...)")
     track.add_argument("--depth", type=int, help="Hop limit (default: unlimited)")
+
+    # ------------------------------------------------------------------
+    # Notifications (attention objects; notification.schema.json)
+    # ------------------------------------------------------------------
+
+    notifications = sub.add_parser(
+        "notifications",
+        help="Notification attention objects (list / show / withdraw)",
+    )
+    notif_sub = notifications.add_subparsers(dest="subcommand", required=True)
+
+    notif_list = notif_sub.add_parser(
+        "list", help="Query Notification entities (POST /mg op=query)"
+    )
+    notif_list.add_argument(
+        "--status", choices=("active", "withdrawn"),
+        help="Attention lifecycle filter",
+    )
+    notif_list.add_argument(
+        "--origin", choices=("mirrored", "derived"),
+        help="mirrored = device shelf capture; derived = minted by MG",
+    )
+    notif_list.add_argument(
+        "--package", help="mirrored: source app package (e.g. com.whatsapp)"
+    )
+    notif_list.add_argument(
+        "--emitter", help="derived: minting service/agent"
+    )
+    notif_list.add_argument(
+        "--audience", choices=("operator", "agent"), help="Principal filter"
+    )
+    notif_list.add_argument(
+        "--limit", type=int, default=20, help="Row cap, 1-100 (default 20)"
+    )
+
+    notif_show = notif_sub.add_parser(
+        "show", help="Show one notification + its delta history (last 20)"
+    )
+    notif_show.add_argument("uuid", help="Notification entity uuid (core_...)")
+
+    notif_withdraw = notif_sub.add_parser(
+        "withdraw",
+        help="Withdraw a notification (POST /api/v1/notifications/<uuid>/withdraw)",
+    )
+    notif_withdraw.add_argument("uuid", help="Notification entity uuid")
+    notif_withdraw.add_argument(
+        "--reason",
+        choices=("dismissed", "app_cancelled", "resolved", "expired", "handled"),
+        required=True,
+        help="Why attention ended (contract status_reason enum)",
+    )
 
     # ------------------------------------------------------------------
     # Imports
@@ -1695,6 +1756,119 @@ def _cmd_track(args: argparse.Namespace) -> int:
     return 0
 
 
+# ============================================================================
+# Notifications (attention objects; notification.schema.json)
+# ============================================================================
+
+
+def _delta_sort_key(delta: dict[str, Any]) -> str:
+    """Sort key over a delta's realized_at; unparsable stamps fall back to
+    the raw string so the sort never raises (normalized ISO-8601 sorts
+    lexicographically, so mixed fallbacks only misorder edge rows)."""
+    raw = delta.get("realized_at") or ""
+    try:
+        return datetime.fromisoformat(raw).isoformat()
+    except (TypeError, ValueError):
+        return str(raw)
+
+
+def _delta_preview(value: Any, limit: int = 48) -> str:
+    """Compact one-line rendering of a changed-field value."""
+    text = value if isinstance(value, str) else json.dumps(value)
+    if len(text) > limit:
+        text = text[: limit - 3] + "..."
+    return text
+
+
+def _delta_summary(delta: dict[str, Any]) -> str:
+    """One-line summary of a delta's ops.changed set (observation-shaped
+    diffs: {changed: {field: {from, to}}}; anything else degrades to the
+    raw ops rendering)."""
+    ops = delta.get("ops") or {}
+    if isinstance(ops, str):
+        return ops
+    changed = ops.get("changed") or {}
+    parts: list[str] = []
+    for field, change in changed.items():
+        if isinstance(change, dict) and ("from" in change or "to" in change):
+            parts.append(
+                f"{field}: {_delta_preview(change.get('from'))}"
+                f"→{_delta_preview(change.get('to'))}"
+            )
+        else:
+            parts.append(field)
+    return "; ".join(parts) if parts else "(no changed fields)"
+
+
+def _cmd_notifications(args: argparse.Namespace) -> int:
+    """`notifications list/show/withdraw`: the query verbs ride POST /mg
+    (no dedicated read endpoints); withdraw is the one api_v1 REST verb.
+    Auth selection identical across the family (_resolve_flexible_auth:
+    explicit --api-key outranks a stored JWT session)."""
+    if args.subcommand == "list":
+        if args.limit < 1 or args.limit > 100:
+            raise CliError("--limit must be between 1 and 100")
+        filters: dict[str, Any] = {}
+        if args.status:
+            filters["status"] = args.status
+        if args.origin:
+            filters["origin"] = args.origin
+        if args.package:
+            filters["package"] = args.package
+        if args.emitter:
+            filters["emitter"] = args.emitter
+        if args.audience:
+            filters["audience"] = args.audience
+        url, auth = _resolve_flexible_auth(args)
+        # type= selects the entity type; never also filters._type (the
+        # query contract rejects the pairing).
+        result = asyncio.run(SemanticAPI(url, auth).query(
+            type="Notification",
+            filters=filters or None,
+            target_type="entity",
+            start_index=0,
+            count=args.limit,
+        ))
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.subcommand == "show":
+        url, auth = _resolve_flexible_auth(args)
+        semantic = SemanticAPI(url, auth)
+        entity = asyncio.run(semantic.get(args.uuid))
+        # Delta history filters on the PLAIN uuid (core_ is a client-side
+        # display prefix; the delta store keys the bare uuid).
+        deltas = asyncio.run(semantic.query(
+            type="EntityDelta",
+            filters={"entity_id": args.uuid.removeprefix("core_")},
+            target_type="fact",
+            start_index=0,
+            count=100,
+        ))
+        rows = sorted(
+            deltas.get("results") or [], key=_delta_sort_key, reverse=True,
+        )[:20]
+        print(json.dumps(entity, indent=2))
+        print(f"\ndeltas (newest first, {len(rows)} shown):")
+        if not rows:
+            print("  (none)")
+        for delta in rows:
+            print(f"  {delta.get('realized_at') or '?'}  {_delta_summary(delta)}")
+        return 0
+
+    if args.subcommand == "withdraw":
+        url, auth = _resolve_flexible_auth(args)
+        result = asyncio.run(
+            NotificationsAPI(url, auth).withdraw_notification(args.uuid, args.reason)
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    raise CliError(
+        f"unsupported notifications subcommand: {args.subcommand}"
+    )  # pragma: no cover
+
+
 def _cmd_import(args: argparse.Namespace) -> int:
     url, auth = _resolve_principal(args)
     result = asyncio.run(_import_opml(url, auth, args.file, args.dry_run))
@@ -1792,6 +1966,7 @@ _HANDLERS = {
     "match-candidates": _cmd_match_candidates,
     "stmt-meaning": _cmd_stmt_meaning,
     "track": _cmd_track,
+    "notifications": _cmd_notifications,
     "import": _cmd_import,
 }
 

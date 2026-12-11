@@ -74,3 +74,38 @@ class OperatorReadsAPI:
         return await request_json(
             self.base_url, self.auth, "GET", path, None, self.timeout,
         )
+
+
+class NotificationsAPI:
+    """Notification REST wrappers (api_v1).
+
+    Notification reads need no dedicated endpoints — they ride POST /mg
+    (op=query / op=get through SemanticAPI); this class covers the REST
+    mutations, so far just withdraw. Same shared transport as the other
+    wrappers in this module; auth is whichever principal the caller
+    resolved (headers never mix: X-API-Key or Bearer).
+    """
+
+    def __init__(self, base_url: str, auth: AuthManager, timeout: float = 30.0):
+        """Initialize the notifications wrapper.
+
+        Args:
+            base_url: API base URL
+            auth: AuthManager carrying the resolved principal
+            timeout: Request timeout in seconds
+        """
+        self.base_url = base_url.rstrip("/")
+        self.auth = auth
+        self.timeout = timeout
+
+    async def withdraw_notification(self, uuid: str, reason: str) -> dict[str, Any]:
+        """Withdraw one notification (POST /api/v1/notifications/<uuid>/withdraw).
+
+        `reason` is the contract status_reason enum (dismissed,
+        app_cancelled, resolved, expired, handled); the response carries
+        {uuid, status, status_reason, withdrawn_at}.
+        """
+        path = f"/api/v1/notifications/{uuid}/withdraw"
+        return await request_json(
+            self.base_url, self.auth, "POST", path, {"reason": reason}, self.timeout,
+        )
