@@ -39,8 +39,15 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
 - **Transport**: `X-API-Key` header on every call. `Authorization: Bearer` is
   JWT-only (human login) — API keys are REJECTED as Bearer by design.
 - **Semantic API** (primary, agent-oriented): `POST $MEMOGARDEN_URL/mg` with
-  `{"op": "create|get|edit|query|search|...", ...}`. Reference: docs/api.md;
-  verb design: RFC-005.
+  `{"op": "create|get|edit|amend|query|search|..."}`. Reference: docs/api.md;
+  verb design: RFC-005. **`op=amend` is the fact-side write verb** (soil
+  bundle, docs/api.md §Soil Bundle Operations): supersede-and-relabel in
+  one — creates a superseding fact carrying a merged-metadata relabel
+  channel (D2 label gate; operator JWT bypasses grants). Removing an item
+  from a triage queue = relabel it out of that scope, e.g. CLI
+  `memogarden relabel fact --id soil_… --remove triage` (sugar over amend;
+  resolves already-superseded targets forward automatically — raw amend
+  400s on them).
 - **Python**: `mg_client.MemoGardenClient(base_url=..., api_key=...)` (this
   repo, `memogarden-client`; installed on PATH as the `memogarden` CLI via uv).
 - **CLI**: `memogarden <verb> <noun>` — provider ops (`register/list/show/
@@ -155,4 +162,4 @@ to `nycomp` between sessions).
 This file's master lives in `~/memogarden/memogarden-client/skills/memogarden/SKILL.md`
 (versioned with the CLI). Installed copies at `~/.zcode/skills/memogarden`
 and `~/.agents/skills/memogarden` are symlinks to it — edit the master, not
-the links. Last verified against the deployed system: 2026-12-01.
+the links. Last verified against the deployed system: 2026-12-12.
