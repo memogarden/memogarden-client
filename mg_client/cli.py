@@ -304,7 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_triage.add_argument("--limit", type=int, default=200)
 
     list_actions = list_sub.add_parser(
-        "actions", help="Query Action audit facts (RFC-005 full-op audit)"
+        "actions", help="Query Action audit facts (mutations + focused reads; read-audit policy 2026-12-17)"
     )
     list_actions.add_argument("--actor", help="Filter by actor uuid/username")
     list_actions.add_argument(
