@@ -1,6 +1,6 @@
 ---
 name: memogarden
-description: Work with MemoGarden — a personal information system with AI agents as first-class users and an agent-first API. Use when authenticating as an agent to MemoGarden, reading or writing memogarden data (facts, transactions, artifacts, notes via the Semantic API), running the memogarden CLI or mg_client, developing/deploying/debugging the memogarden repos, or managing agent identity and API keys. Triggers include "memogarden", "mg_client", "semantic API", "/mg", "X-API-Key", "agent identity", "soil", "core.db", "provider", "ingest", "memogarden skill".
+description: Work with MemoGarden — a personal information system with AI agents as first-class users and an agent-first API. Use when authenticating as an agent to MemoGarden, reading or writing memogarden data (facts, transactions, tasks, artifacts, notes via the Semantic API), running the memogarden CLI or mg_client, developing/deploying/debugging the memogarden repos, or managing agent identity and API keys. Triggers include "memogarden", "mg_client", "semantic API", "/mg", "X-API-Key", "add a task", "agent identity", "soil", "core.db", "provider", "ingest", "memogarden skill".
 ---
 
 # memogarden
@@ -48,6 +48,29 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
   `memogarden relabel fact --id soil_… --remove triage` (sugar over amend;
   resolves already-superseded targets forward automatically — raw amend
   400s on them).
+- **Create a Task** (the "add a task" write path — tada's webapp renders
+  these live): `POST $MEMOGARDEN_URL/mg` with `{"op": "create",
+  "type": "Task", "data": {...}}` — every field flat inside `data` (the
+  envelope's `metadata` field is not persisted). Required in `data`:
+  `source_id` (a fresh uuid4), `title`, `status` (`confirmed`|`tentative`
+  — there is no "done": completing/cancelling is conversion to an Event
+  fact + retire, never a stamp), `source` (your agent label), `etag` (any
+  change token; a UTC ISO timestamp is fine). Identity: (`source`,
+  `source_id`) — provider lanes upsert on that pair, but `/mg create`
+  never deduplicates: a reused pair mints a duplicate task.
+  Scheduling: `start_at` as a UTC ISO instant (plus `time_zone` for
+  provenance); omit `start_at` for a floating task; `kind: "event"` marks
+  an event. Completing or cancelling is CONVERSION, not a status: an
+  Event fact carrying the verdict (`schemas/event.yaml` FACT section —
+  `status` completed|cancelled, `resolved_at`, `task_source_id`) plus
+  retiring the entity (`{"op": "forget", "target": "core_…"}`); the tada
+  webapp's done/cancel does both in one drain. `forget` on its own
+  retires with no completion record — fine for a junk or probe task,
+  lossy for a real one.
+  ```bash
+  curl -s "$MEMOGARDEN_URL/mg" -H "X-API-Key: $MEMOGARDEN_API_KEY" -H 'Content-Type: application/json' \
+    -d '{"op": "create", "type": "Task", "data": {"source_id": "<fresh uuid4>", "title": "…", "kind": "task", "status": "confirmed", "source": "<your agent label>", "etag": "<UTC ISO now>"}}'
+  ```
 - **Python**: `mg_client.MemoGardenClient(base_url=..., api_key=...)` (this
   repo, `memogarden-client`; installed on PATH as the `memogarden` CLI via uv).
 - **CLI**: `memogarden <verb> <noun>` — provider ops (`register/list/show/
