@@ -93,7 +93,9 @@ class QueryRequest(BaseModel):
     type: str | None = Field(default=None)
     filters: dict[str, Any] | None = Field(default=None)
     start_index: int = Field(default=0, ge=0)
-    count: int = Field(default=20, ge=1, le=100)
+    # Server cap is 500 (agent-surface slice 7); the client mirrors it so
+    # batch walks work end to end.
+    count: int = Field(default=20, ge=1, le=500)
 
 
 # ============================================================================

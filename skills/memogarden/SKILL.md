@@ -103,6 +103,27 @@ curl -s "$MEMOGARDEN_URL/auth/me" -H "X-API-Key: $MEMOGARDEN_API_KEY"
   `{"op": "query", "target_type": "fact", "type": "Action",
   "filters": {"actor": "core_..."}}`; attribution gaps:
   `filters={"actor_type": "api_key"}`.
+- **Querying** (`op=query`, both lanes — entities and facts). Window keys:
+  canonical `count` (page size, 1-500, default 20) + `start_index`
+  (0-based, default 0). The aliases `limit` / `offset` are also accepted
+  (previously silently dropped by pydantic); when both forms are given the
+  canonical key wins (`count` over `limit`, `start_index` over `offset`).
+  Ordering is STABLE: entities sort `created_at DESC`, facts
+  `realized_at DESC`, tiebroken by `uuid DESC` — a total order, so a paged
+  walk of the same rows is deterministic and gap-free (rows never repeat
+  or skip across pages).
+  - `result.total` is the PRE-visibility match count (counted before the
+    active-scope visibility filter); `result.count` is what came back.
+    With scope enforcement on, a page can come back SHORT (scoped rows
+    excluded after LIMIT) — that is expected, not truncation.
+  - Walk recipe: advance `start_index` by the REQUESTED count each page
+    (not by `result.count`) until a page comes back empty.
+  - Fact filters: equality on data fields, plus the reserved `metadata.`
+    dotted prefix for the metadata column (bare `metadata` is rejected as
+    ambiguous). CLI passthrough keeps dotted keys verbatim:
+    ```bash
+    memogarden query --type Event --filter "metadata.source=tada" --filter "metadata.status=completed" --limit 200
+    ```
 - **Never use the operator's admin key** (`~/memogarden/.env`) for agent
   work — it is unbound and collapses all attribution into the username.
 

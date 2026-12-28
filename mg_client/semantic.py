@@ -281,15 +281,31 @@ class SemanticAPI:
     ) -> dict[str, Any]:
         """Query entities, facts, or relations.
 
+        Canonical-only pagination (agent-surface slice 7): the server ALSO
+        accepts the aliases ``limit`` / ``offset`` (canonical
+        ``count`` / ``start_index`` win when both are given), but this
+        client sends canonical keys only.
+
         Args:
             type: Filter by exact type name
-            filters: Field-value filters (equality)
+            filters: Field-value filters (equality). Facts additionally
+                accept the reserved ``metadata.`` dotted prefix to filter
+                the metadata column (e.g. ``{"metadata.source": "tada"}``)
             target_type: Query target type
-            start_index: Pagination start
-            count: Max results
+            start_index: Pagination start (0-based)
+            count: Max results per page (1-500, default 20). Ordering is
+                stable — entities ``created_at DESC``, facts
+                ``realized_at DESC``, tiebroken by ``uuid DESC`` — so paged
+                walks are deterministic and gap-free. Walk by advancing
+                ``start_index`` by the REQUESTED count (not by
+                ``result["count"]``) until a page comes back empty.
 
         Returns:
-            Query result with results list, total, start_index, count
+            Query result with results list, total, start_index, count.
+            Note ``total`` is the PRE-visibility match count (counted
+            before the active-scope visibility filter) and
+            ``result["count"]`` is what actually came back — under scope
+            enforcement a page may legitimately come back short.
 
         Example:
             >>> result = await api.query(
